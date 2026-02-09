@@ -1,0 +1,39 @@
+# Jenkins OSS JCasC with plugin-specific permissions
+# This simulates a real-world instance with extra plugins installed
+jenkins:
+  authorizationStrategy:
+    roleBased:
+      roles:
+        global:
+          - name: "admin"
+            permissions:
+              - "Overall/Administer"
+            entries:
+              - user: "admin"
+          - name: "developer"
+            permissions:
+              - "Overall/Read"
+              - "Job/Read"
+              - "Job/Build"
+              - "Job/Configure"
+              - "Job/Create"
+              - "Credentials/View"
+              - "Credentials/Create"
+              # These are from plugins - some mapped, some not
+              - "Lockable-Resources/View"
+              - "Lockable-Resources/Reserve"
+              # These are custom/uncommon plugin permissions
+              - "Artifactory/Promote"
+              - "Gerrit/ManualTrigger"
+              - "Rebuild/Rebuild"
+            entries:
+              - group: "ldap-developers"
+          - name: "viewer"
+            permissions:
+              - "Overall/Read"
+              - "Job/Read"
+              - "Job/Discover"
+              - "View/Read"
+              - "Metrics/View"
+            entries:
+              - group: "authenticated"

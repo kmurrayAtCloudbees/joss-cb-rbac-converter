@@ -1,0 +1,74 @@
+flowchart TD
+    Start([🏁 Start: Jenkins OSS JCasC Migration]) --> Identify
+
+    subgraph Discovery ["1️⃣ Discovery Phase"]
+        Identify[Identify source Jenkins instance] --> LocateYAML[Locate jenkins.yaml / JCasC config]
+        LocateYAML --> DetectStrategy{Authorization Strategy?}
+        DetectStrategy -->|roleBased| RoleStrategy[role-strategy plugin]
+        DetectStrategy -->|globalMatrix / projectMatrix| MatrixAuth[matrix-auth plugin]
+        DetectStrategy -->|other| Manual[Manual conversion required]
+    end
+
+    subgraph Validation ["2️⃣ Validation Phase"]
+        RoleStrategy --> RunValidate["Run: --validate jenkins.yaml"]
+        MatrixAuth --> RunValidate
+        RunValidate --> CoverageCheck{Coverage = 100%?}
+        CoverageCheck -->|Yes ✅| ReadyConvert[Ready to convert]
+        CoverageCheck -->|No ⚠️| DiscoverPerms[Discover missing permissions]
+        DiscoverPerms --> DiscoverMethod{Discovery method}
+        DiscoverMethod -->|API| HitAPI["--discover jenkins_url user token"]
+        DiscoverMethod -->|Script Console| RunGroovy["--groovy → paste in Script Console"]
+        DiscoverMethod -->|CloudBees API| RBACAPI["curl /roles/api/json?depth=2"]
+        HitAPI --> AddMappings[Add to PERMISSION_MAP in script]
+        RunGroovy --> AddMappings
+        RBACAPI --> AddMappings
+        AddMappings --> RunValidate
+    end
+
+    subgraph Conversion ["3️⃣ Conversion Phase"]
+        ReadyConvert --> RunConvert["Run: jcasc_to_cloudbees_rbac.py\njenkins.yaml rbac.yaml"]
+        RunConvert --> ReviewReport[Review migration report]
+        ReviewReport --> ItemRoles{Item/Agent roles\ndetected?}
+        ItemRoles -->|Yes| CreateItems["Create folders in items.yaml\nAssign folder-level groups"]
+        ItemRoles -->|No| SkipItems[No items.yaml changes needed]
+        CreateItems --> ReviewRBAC[Review generated rbac.yaml]
+        SkipItems --> ReviewRBAC
+    end
+
+    subgraph Deployment ["4️⃣ Deployment Decision"]
+        ReviewRBAC --> DeployModel{RBAC Deployment Model?}
+
+        DeployModel -->|"Centralized\n(same access everywhere)"| CentralOC["Apply rbac.yaml to\nOC CasC bundle\n\nEnforce SSO:\nrealm + authorization"]
+        DeployModel -->|"Hybrid\n(shared baseline +\nfolder isolation)"| HybridOC["Apply common rbac.yaml to OC\n\nAdd folder-level groups\nper controller via items.yaml\n\nKeep OC enforcement ON"]
+        DeployModel -->|"Isolated\n(different access\nper controller)"| IsolatedCtrl["Apply rbac.yaml per\ncontroller CasC bundle\n\nOpt-out controllers:\nEnforce Authentication only\n\nOC keeps realm enforcement"]
+    end
+
+    subgraph Bundle ["5️⃣ Bundle Assembly"]
+        CentralOC --> AssembleOC["OC bundle.yaml:\n  rbac: rbac.yaml\n  jenkins.yaml\n  plugins.yaml"]
+        HybridOC --> AssembleOC
+        HybridOC --> AssembleCtrl["Controller bundle.yaml:\n  items: items.yaml\n  jenkins.yaml\n  plugins.yaml"]
+        IsolatedCtrl --> AssembleCtrl2["Per-controller bundle.yaml:\n  rbac: rbac.yaml\n  items: items.yaml\n  jenkins.yaml\n  plugins.yaml"]
+
+        AssembleOC --> UpdateJenkinsYAML["jenkins.yaml:\n  authorizationStrategy:\n    cloudBeesRoleBasedAccessControl"]
+        AssembleCtrl --> UpdateJenkinsYAML
+        AssembleCtrl2 --> UpdateJenkinsYAML
+    end
+
+    subgraph Testing ["6️⃣ Test & Deploy"]
+        UpdateJenkinsYAML --> TestNonProd[Deploy to non-prod controller first]
+        TestNonProd --> VerifyAccess{Verify user access\nmatches expectations?}
+        VerifyAccess -->|Yes ✅| DeployProd[Roll out to remaining controllers]
+        VerifyAccess -->|No ❌| DebugRBAC[Debug: check nectar-rbac.xml\nCheck OC propagation\nVerify IdP group names]
+        DebugRBAC --> ReviewRBAC
+        DeployProd --> EnableSync["Enable removeStrategy:\n  rbac: SYNC\n(locks down drift)"]
+        EnableSync --> Done([✅ Migration Complete])
+    end
+
+    style Start fill:#2d6a4f,color:#fff
+    style Done fill:#2d6a4f,color:#fff
+    style Discovery fill:#f0f4f8,stroke:#4a90d9
+    style Validation fill:#fff8e1,stroke:#f9a825
+    style Conversion fill:#e8f5e9,stroke:#4caf50
+    style Deployment fill:#e3f2fd,stroke:#2196f3
+    style Bundle fill:#f3e5f5,stroke:#9c27b0
+    style Testing fill:#fce4ec,stroke:#e91e63
